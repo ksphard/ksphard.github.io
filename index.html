@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Бюджет — учёт финансов</title>
+
+  <!-- PWA: чтобы iPhone понимал, что это приложение, а не просто сайт -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Бюджет" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <meta name="theme-color" content="#EDEFEA" />
+
+  <!-- Шрифты: слаб-сериф для заголовков (ощущение бухгалтерской книги),
+       моноширинный для сумм (чтобы цифры ровно выстраивались в столбик, как в кассовой ленте) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Zilla+Slab:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <div class="app">
+
+    <!-- ==================== ШАПКА И СВОДКА ==================== -->
+    <header class="summary">
+      <div class="summary__top">
+        <span class="summary__eyebrow">Остаток на счету</span>
+        <span class="summary__month" id="currentMonth"></span>
+      </div>
+
+      <div class="summary__balance" id="totalBalance">0 ₽</div>
+
+      <!-- "Двойная линия" под итогом — как в бухгалтерской книге подводят черту под суммой -->
+      <div class="ledger-rule" aria-hidden="true"></div>
+
+      <div class="summary__grid">
+        <div class="summary__stat">
+          <span class="summary__stat-label">Доходы за месяц</span>
+          <span class="summary__stat-value summary__stat-value--income" id="monthIncome">0 ₽</span>
+        </div>
+        <div class="summary__stat">
+          <span class="summary__stat-label">Расходы за месяц</span>
+          <span class="summary__stat-value summary__stat-value--expense" id="monthExpense">0 ₽</span>
+        </div>
+      </div>
+
+      <div class="summary__free">
+        <span class="summary__free-label">Свободные деньги</span>
+        <span class="summary__free-hint">баланс минус отложенное на цели</span>
+        <span class="summary__free-value" id="freeMoney">0 ₽</span>
+      </div>
+    </header>
+
+    <!-- ==================== ВКЛАДКИ ==================== -->
+    <nav class="tabs" role="tablist" aria-label="Разделы приложения">
+      <button class="tabs__btn is-active" data-tab="add" role="tab" aria-selected="true">Добавить</button>
+      <button class="tabs__btn" data-tab="list" role="tab" aria-selected="false">Операции</button>
+      <button class="tabs__btn" data-tab="recurring" role="tab" aria-selected="false">Регулярные</button>
+      <button class="tabs__btn" data-tab="goals" role="tab" aria-selected="false">Цели</button>
+      <button class="tabs__btn" data-tab="stats" role="tab" aria-selected="false">Аналитика</button>
+    </nav>
+
+    <main class="content">
+
+      <!-- ==================== ФОРМА ДОБАВЛЕНИЯ ==================== -->
+      <section class="panel is-active" id="panel-add" role="tabpanel">
+        <form id="transactionForm" class="form" novalidate>
+
+          <!-- Переключатель доход / расход -->
+          <div class="segmented" role="radiogroup" aria-label="Тип операции">
+            <button type="button" class="segmented__btn segmented__btn--expense is-active" data-type="expense">
+              Расход
+            </button>
+            <button type="button" class="segmented__btn segmented__btn--income" data-type="income">
+              Доход
+            </button>
+          </div>
+          <input type="hidden" id="transactionType" value="expense" />
+
+          <label class="field">
+            <span class="field__label">Сумма</span>
+            <div class="field__amount-wrap">
+              <input
+                type="number"
+                id="amount"
+                class="field__amount-input"
+                placeholder="0"
+                min="0.01"
+                step="0.01"
+                inputmode="decimal"
+                required
+              />
+              <span class="field__currency">₽</span>
+            </div>
+            <span class="field__error" id="amountError"></span>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Категория</span>
+            <select id="category" class="field__select" required></select>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Дата</span>
+            <input type="date" id="date" class="field__input" required />
+          </label>
+
+          <label class="field">
+            <span class="field__label">Комментарий <em>(необязательно)</em></span>
+            <input type="text" id="comment" class="field__input" placeholder="Например: обед с коллегами" maxlength="80" />
+          </label>
+
+          <button type="submit" class="btn btn--primary">Добавить операцию</button>
+        </form>
+      </section>
+
+      <!-- ==================== СПИСОК ОПЕРАЦИЙ ==================== -->
+      <section class="panel" id="panel-list" role="tabpanel">
+        <div class="list-head">
+          <h2 class="panel-title">Все операции</h2>
+          <span class="list-count" id="listCount">0</span>
+        </div>
+        <ul class="tx-list" id="txList">
+          <!-- сюда JS будет вставлять транзакции -->
+        </ul>
+        <p class="empty-state" id="txEmpty">
+          Пока пусто. Добавь первую операцию — она появится здесь.
+        </p>
+      </section>
+
+      <!-- ==================== РЕГУЛЯРНЫЕ ПЛАТЕЖИ ==================== -->
+      <section class="panel" id="panel-recurring" role="tabpanel">
+        <h2 class="panel-title">Регулярные платежи</h2>
+        <p class="panel-subtitle">
+          Подписки, зарплата, аренда и другое, что повторяется каждый месяц.
+          В свой день они сами добавятся в операции.
+        </p>
+
+        <form id="recurringForm" class="form form--compact">
+          <div class="segmented" role="radiogroup" aria-label="Тип регулярного платежа">
+            <button type="button" class="segmented__btn segmented__btn--expense is-active" data-type="expense">
+              Расход
+            </button>
+            <button type="button" class="segmented__btn segmented__btn--income" data-type="income">
+              Доход
+            </button>
+          </div>
+          <input type="hidden" id="recurringType" value="expense" />
+
+          <label class="field">
+            <span class="field__label">Название</span>
+            <input type="text" id="recurringName" class="field__input" placeholder="Например: аренда квартиры" maxlength="40" required />
+          </label>
+
+          <label class="field">
+            <span class="field__label">Сумма</span>
+            <div class="field__amount-wrap">
+              <input type="number" id="recurringAmount" class="field__amount-input" placeholder="0" min="0.01" step="0.01" inputmode="decimal" required />
+              <span class="field__currency">₽</span>
+            </div>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Категория</span>
+            <select id="recurringCategory" class="field__select" required></select>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Число месяца</span>
+            <input type="number" id="recurringDay" class="field__input" placeholder="Например: 5" min="1" max="31" step="1" required />
+            <span class="field__error" id="recurringDayError"></span>
+          </label>
+
+          <button type="submit" class="btn btn--secondary">Добавить регулярный платёж</button>
+        </form>
+
+        <ul class="recurring-list" id="recurringList"></ul>
+        <p class="empty-state" id="recurringEmpty">
+          Регулярных платежей пока нет. Добавь, например, аренду или зарплату.
+        </p>
+      </section>
+
+      <!-- ==================== ЦЕЛИ НАКОПЛЕНИЯ ==================== -->
+      <section class="panel" id="panel-goals" role="tabpanel">
+        <h2 class="panel-title">Цели накопления</h2>
+
+        <form id="goalForm" class="form form--compact">
+          <label class="field">
+            <span class="field__label">Название цели</span>
+            <input type="text" id="goalName" class="field__input" placeholder="Например: отпуск, подушка безопасности" maxlength="40" required />
+          </label>
+          <label class="field">
+            <span class="field__label">Сумма цели</span>
+            <div class="field__amount-wrap">
+              <input type="number" id="goalTarget" class="field__amount-input" placeholder="0" min="1" step="0.01" inputmode="decimal" required />
+              <span class="field__currency">₽</span>
+            </div>
+          </label>
+          <button type="submit" class="btn btn--secondary">Создать цель</button>
+        </form>
+
+        <ul class="goal-list" id="goalList"></ul>
+        <p class="empty-state" id="goalEmpty">
+          Целей пока нет. Например, начни копить на подушку безопасности.
+        </p>
+      </section>
+
+      <!-- ==================== АНАЛИТИКА ==================== -->
+      <section class="panel" id="panel-stats" role="tabpanel">
+        <h2 class="panel-title">Расходы по категориям</h2>
+        <span class="panel-subtitle" id="statsMonthLabel"></span>
+        <ul class="stats-list" id="statsList"></ul>
+        <p class="empty-state" id="statsEmpty">
+          За этот месяц расходов ещё не было.
+        </p>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Шаблон одной операции в списке (используется в JS через <template>) -->
+  <template id="txItemTemplate">
+    <li class="tx-item">
+      <span class="tx-item__bar"></span>
+      <div class="tx-item__main">
+        <span class="tx-item__category"></span>
+        <span class="tx-item__comment"></span>
+      </div>
+      <div class="tx-item__side">
+        <span class="tx-item__amount"></span>
+        <span class="tx-item__date"></span>
+      </div>
+      <button class="tx-item__delete" title="Удалить операцию" aria-label="Удалить операцию">✕</button>
+    </li>
+  </template>
+
+  <!-- Шаблон одного регулярного платежа -->
+  <template id="recurringItemTemplate">
+    <li class="recurring-item">
+      <span class="recurring-item__bar"></span>
+      <div class="recurring-item__main">
+        <span class="recurring-item__name"></span>
+        <span class="recurring-item__meta"></span>
+      </div>
+      <div class="recurring-item__side">
+        <span class="recurring-item__amount"></span>
+        <button class="recurring-item__status-btn"></button>
+      </div>
+      <button class="recurring-item__delete" title="Удалить регулярный платёж" aria-label="Удалить регулярный платёж">✕</button>
+    </li>
+  </template>
+
+  <!-- Шаблон одной цели накопления -->
+  <template id="goalItemTemplate">
+    <li class="goal-item">
+      <div class="goal-item__head">
+        <span class="goal-item__name"></span>
+        <button class="goal-item__delete" title="Удалить цель" aria-label="Удалить цель">✕</button>
+      </div>
+      <div class="goal-item__progress-track">
+        <div class="goal-item__progress-fill"></div>
+      </div>
+      <div class="goal-item__foot">
+        <span class="goal-item__amounts"></span>
+        <span class="goal-item__percent"></span>
+      </div>
+      <div class="goal-item__add-row">
+        <input type="number" class="goal-item__add-input" placeholder="Сумма" min="0.01" step="0.01" inputmode="decimal" />
+        <button class="goal-item__add-btn">Отложить</button>
+      </div>
+    </li>
+  </template>
+
+  <script src="script.js"></script>
+</body>
+</html>
